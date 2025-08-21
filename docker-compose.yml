@@ -1,0 +1,54 @@
+version: '3.8'
+
+services:
+  fastapi-mtls:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: fastapi-mtls
+    ports:
+      - "8443:8443"
+    volumes:
+      # Mount certificate directory from host
+      - ./certs:/app/certs:ro
+      # Mount application code for development (optional)
+      - ./main.py:/app/main.py:ro
+      - ./server.py:/app/server.py:ro
+    environment:
+      - PYTHONUNBUFFERED=1
+      - SSL_CERT_DIR=/app/certs
+    healthcheck:
+      test: ["CMD", "python", "-c", "import requests; requests.get('https://localhost:8443/health', cert=('./certs/client/client-cert.pem', './certs/client/client-key.pem'), verify='./certs/ca/ca-cert.pem', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+    networks:
+      - mtls-network
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Optional: Nginx reverse proxy for additional SSL termination
+  nginx-proxy:
+    image: nginx:alpine
+    container_name: nginx-mtls-proxy
+    ports:
+      - "443:443"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./certs:/etc/nginx/certs:ro
+    depends_on:
+      - fastapi-mtls
+    networks:
+      - mtls-network
+    restart: unless-stopped
+    profiles:
+      - with-nginx
+
+networks:
+  mtls-network:
+    driver: bridge
